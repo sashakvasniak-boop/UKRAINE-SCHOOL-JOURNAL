@@ -1,0 +1,1593 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UKRAINE SCHOOL — Електронний журнал та щоденник</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #eef6fc; color: #1e293b; }
+    .sky-header { background: linear-gradient(90deg, #0284c7 0%, #0ea5e9 100%); }
+    .sky-btn { background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #fff; transition: 0.15s; }
+    .sky-btn:hover { filter: brightness(1.08); }
+    .card { background: #ffffff; border-radius: 12px; border: 1px solid #bae6fd; box-shadow: 0 2px 10px rgba(2, 132, 199, 0.06); }
+    .sidebar-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 12px; border-radius: 8px; font-size: 13.5px; color: #334155; transition: 0.12s; }
+    .sidebar-item:hover { background-color: #e0f2fe; color: #0369a1; }
+    .sidebar-item.active { background-color: #bae6fd; color: #0c4a6e; font-weight: 600; }
+    .sub-item { padding-left: 34px; font-size: 13px; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #7dd3fc; border-radius: 4px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+<!-- ЗАСТАВКА ПРИ ВХОДІ (закривається натисканням на екран) -->
+<div id="splashOverlay" onclick="dismissSplash()"
+     class="fixed inset-0 z-[100] hidden flex-col items-center justify-center bg-gradient-to-br from-sky-400 via-sky-600 to-blue-800 text-white cursor-pointer select-none p-6 text-center">
+  <div class="w-24 h-24 rounded-3xl bg-white/20 backdrop-blur-md border border-white/40 flex items-center justify-center text-4xl font-extrabold shadow-2xl mb-6">
+    US
+  </div>
+  <h1 class="text-4xl sm:text-6xl font-extrabold tracking-wider drop-shadow-lg">UKRAINE SCHOOL</h1>
+  <p id="splashSchoolName" class="text-sky-100 text-base sm:text-xl mt-3 font-medium"></p>
+  <div class="mt-10 px-5 py-2 rounded-full bg-white/15 border border-white/30 text-xs sm:text-sm text-sky-50 animate-pulse">
+    Натисніть будь-де на екран, щоб продовжити
+  </div>
+</div>
+
+<div id="app" class="flex-1 flex flex-col"></div>
+
+<!-- МОДАЛЬНЕ ВІКНО -->
+<div id="modalBackdrop" class="fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] hidden items-center justify-center z-50 p-3 sm:p-4">
+  <div id="modalContent" class="card max-w-xl w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 bg-white"></div>
+</div>
+
+<script>
+const STORAGE_KEY = 'ukraine_school_db_persistent_v4';
+const BACKUP_KEY = 'ukraine_school_db_backup_v4';
+
+const emptyDB = {
+  school: {
+    name: 'Ліцей «UKRAINE SCHOOL»',
+    city: 'Україна',
+    director: 'Адміністратор закладу',
+    academicYear: '2026–2027'
+  },
+  classes: [],
+  subjects: [],
+  teachers: [],
+  students: [],
+  lessons: [],
+  grades: {},
+  extraLogs: [],
+  tests: []
+};
+
+function loadPersistentDB() {
+  try {
+    let raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) raw = localStorage.getItem(BACKUP_KEY);
+    if (!raw && window.name && window.name.startsWith('US_DB:')) {
+      raw = window.name.slice(6);
+    }
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return { ...structuredClone(emptyDB), ...parsed, school: { ...emptyDB.school, ...(parsed.school || {}) } };
+    }
+  } catch (err) {
+    console.error('Помилка читання бази:', err);
+  }
+  return structuredClone(emptyDB);
+}
+
+let db = loadPersistentDB();
+let currentUser = null;
+let activePage = 'home';
+let mobileMenuOpen = false;
+let journalMenuExpanded = true;
+let selClassId = '';
+let selSubjectId = '';
+
+function saveDB() {
+  try {
+    const serialized = JSON.stringify(db);
+    localStorage.setItem(STORAGE_KEY, serialized);
+    localStorage.setItem(BACKUP_KEY, serialized);
+    if (serialized.length < 1800000) {
+      window.name = 'US_DB:' + serialized;
+    }
+  } catch (err) {
+    console.error('Помилка збереження:', err);
+  }
+}
+
+window.addEventListener('beforeunload', saveDB);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveDB();
+});
+
+// ==================== ЗАСТАВКА ====================
+function showSplash() {
+  const el = document.getElementById('splashOverlay');
+  document.getElementById('splashSchoolName').textContent = db.school.name;
+  el.classList.remove('hidden');
+  el.classList.add('flex');
+}
+function dismissSplash() {
+  const el = document.getElementById('splashOverlay');
+  el.classList.add('hidden');
+  el.classList.remove('flex');
+}
+
+// ==================== МОДАЛКИ ====================
+function openModal(html) {
+  document.getElementById('modalContent').innerHTML = html;
+  const b = document.getElementById('modalBackdrop');
+  b.classList.remove('hidden');
+  b.classList.add('flex');
+}
+function closeModal() {
+  const b = document.getElementById('modalBackdrop');
+  b.classList.add('hidden');
+  b.classList.remove('flex');
+}
+
+// ==================== РЕЄСТРАЦІЯ ТА ВХІД ====================
+function openRegisterSchoolModal() {
+  openModal(`
+    <div class="flex items-center justify-between border-b border-sky-100 pb-3 mb-4">
+      <h2 class="text-lg font-bold text-sky-900">Реєстрація школи в UKRAINE SCHOOL</h2>
+      <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600 text-2xl leading-none">&times;</button>
+    </div>
+    <form onsubmit="handleRegisterSchool(event)" class="space-y-3 text-sm">
+      <div>
+        <label class="block font-medium text-slate-700 mb-1">Назва закладу освіти *</label>
+        <input type="text" id="regName" required placeholder="Напр.: Ліцей №5" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block font-medium text-slate-700 mb-1">Місто / Область *</label>
+          <input type="text" id="regCity" required placeholder="м. Київ" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+        </div>
+        <div>
+          <label class="block font-medium text-slate-700 mb-1">Навчальний рік</label>
+          <input type="text" id="regYear" value="2026–2027" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+        </div>
+      </div>
+      <div>
+        <label class="block font-medium text-slate-700 mb-1">ПІБ директора / адміністратора *</label>
+        <input type="text" id="regDirector" required placeholder="Прізвище Ім'я По батькові" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div class="bg-sky-50 border border-sky-200 rounded-lg p-3 text-xs text-sky-900">
+        Логін адміністратора: <b>admin</b>, пароль: <b>admin</b>. Дані автоматично зберігаються у браузері.
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-slate-600">Скасувати</button>
+        <button type="submit" class="sky-btn px-5 py-2 rounded-lg font-semibold">Зареєструвати школу</button>
+      </div>
+    </form>
+  `);
+}
+
+function handleRegisterSchool(e) {
+  e.preventDefault();
+  db.school.name = document.getElementById('regName').value.trim();
+  db.school.city = document.getElementById('regCity').value.trim();
+  db.school.academicYear = document.getElementById('regYear').value.trim();
+  db.school.director = document.getElementById('regDirector').value.trim();
+  saveDB();
+  closeModal();
+  alert(`Школу «${db.school.name}» зареєстровано!\nВхід адміністратора: admin / admin`);
+  render();
+}
+
+function handleLogin(e) {
+  e.preventDefault();
+  const role = document.getElementById('loginRole').value;
+  const login = document.getElementById('loginUser').value.trim();
+  const pass = document.getElementById('loginPass').value.trim();
+
+  if (role === 'admin') {
+    if (login === 'admin' && pass === 'admin') {
+      currentUser = { role: 'admin', user: { id: 'admin', name: db.school.director || 'Адміністратор' } };
+      activePage = 'home';
+      showSplash();
+      render();
+    } else {
+      alert('Невірний логін або пароль! Для адміністратора: admin / admin');
+    }
+    return;
+  }
+
+  if (role === 'teacher') {
+    const t = db.teachers.find(x => x.login === login && x.password === pass);
+    if (t) {
+      currentUser = { role: 'teacher', user: t };
+      activePage = 'journal_grades';
+      showSplash();
+      render();
+    } else {
+      alert('Вчителя не знайдено.');
+    }
+    return;
+  }
+
+  if (role === 'student') {
+    const s = db.students.find(x => x.login === login && x.password === pass);
+    if (s) {
+      currentUser = { role: 'student', user: s };
+      activePage = 'student_diary';
+      showSplash();
+      render();
+    } else {
+      alert('Учня не знайдено.');
+    }
+  }
+}
+
+function logout() {
+  saveDB();
+  currentUser = null;
+  mobileMenuOpen = false;
+  render();
+}
+
+function renderLogin() {
+  return `
+    <div class="min-h-screen flex flex-col justify-between bg-gradient-to-br from-sky-400 via-sky-600 to-blue-800 text-white">
+      <header class="max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-xl bg-white text-sky-600 font-extrabold text-xl flex items-center justify-center shadow">US</div>
+          <div>
+            <div class="text-xl font-extrabold tracking-tight">UKRAINE SCHOOL</div>
+            <div class="text-xs text-sky-100">${db.school.name} • ${db.school.city}</div>
+          </div>
+        </div>
+        <button onclick="openRegisterSchoolModal()"
+                class="bg-white text-sky-700 hover:bg-sky-50 font-semibold px-4 py-2.5 rounded-xl text-sm shadow transition">
+          🏫 Реєстрація школи
+        </button>
+      </header>
+
+      <main class="max-w-md w-full mx-auto px-4 py-6">
+        <div class="bg-white text-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-5 border border-sky-100">
+          <div class="text-center">
+            <div class="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-sky-100 text-sky-600 font-bold text-lg mb-2">US</div>
+            <h2 class="text-xl font-bold text-slate-900">Вхід в електронний журнал</h2>
+            <p class="text-xs text-slate-500 mt-1">Телефон • Планшет • Ноутбук • Автозбереження 24/7</p>
+          </div>
+
+          <form onsubmit="handleLogin(event)" class="space-y-4 text-sm">
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Оберіть роль</label>
+              <select id="loginRole" onchange="onRoleSelectChange()" class="w-full border border-sky-200 rounded-xl px-3 py-2.5 bg-sky-50/50">
+                <option value="admin">Адміністратор</option>
+                <option value="teacher">Вчитель / Класний керівник</option>
+                <option value="student">Учень</option>
+              </select>
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Логін</label>
+              <input type="text" id="loginUser" value="admin" required class="w-full border border-sky-200 rounded-xl px-3 py-2.5">
+            </div>
+            <div>
+              <label class="block font-medium text-slate-700 mb-1">Пароль</label>
+              <input type="password" id="loginPass" value="admin" required class="w-full border border-sky-200 rounded-xl px-3 py-2.5">
+            </div>
+            <button type="submit" class="sky-btn w-full py-3 rounded-xl font-semibold text-sm shadow-md">
+              Увійти в UKRAINE SCHOOL
+            </button>
+          </form>
+
+          <div class="bg-sky-50 border border-sky-200 rounded-xl p-3 text-xs text-sky-900 text-center">
+            Вхід адміністратора: <b>admin</b> / <b>admin</b>
+          </div>
+        </div>
+      </main>
+
+      <footer class="text-center text-xs text-sky-100/80 py-4">
+        UKRAINE SCHOOL © 2026
+      </footer>
+    </div>
+  `;
+}
+
+function onRoleSelectChange() {
+  const role = document.getElementById('loginRole').value;
+  if (role === 'admin') {
+    document.getElementById('loginUser').value = 'admin';
+    document.getElementById('loginPass').value = 'admin';
+  } else {
+    document.getElementById('loginUser').value = '';
+    document.getElementById('loginPass').value = '';
+  }
+}
+
+// ==================== ОСНОВНИЙ КАРКАС ====================
+function renderLayout(innerHtml) {
+  const isAdmin = currentUser.role === 'admin';
+  const isTeacher = currentUser.role === 'teacher';
+  const isStudent = currentUser.role === 'student';
+  const homeroomClass = isTeacher ? db.classes.find(c => c.classTeacherId === currentUser.user.id) : null;
+
+  let sidebarLinks = '';
+  if (isAdmin || isTeacher) {
+    sidebarLinks = `
+      <div class="text-[11px] font-bold uppercase tracking-wider text-sky-700/70 px-3 pt-2 pb-1">Головне меню</div>
+      <button onclick="navTo('home')" class="sidebar-item ${activePage === 'home' ? 'active' : ''}">
+        <span>🏠</span> Головна
+      </button>
+      <button onclick="navTo('schedule')" class="sidebar-item ${activePage === 'schedule' ? 'active' : ''}">
+        <span>📅</span> Розклад
+      </button>
+
+      <div>
+        <button onclick="journalMenuExpanded = !journalMenuExpanded; render();" class="sidebar-item justify-between font-medium">
+          <span class="flex items-center gap-2.5"><span>📘</span> Журнал вчителя</span>
+          <span class="text-xs text-slate-400">${journalMenuExpanded ? '▲' : '▼'}</span>
+        </button>
+        ${journalMenuExpanded ? `
+          <div class="space-y-0.5 mt-0.5">
+            <button onclick="navTo('journal_grades')" class="sidebar-item sub-item ${activePage === 'journal_grades' ? 'active' : ''}">
+              <span>📊</span> Журнал оцінок
+            </button>
+            <button onclick="navTo('journal_topics')" class="sidebar-item sub-item ${activePage === 'journal_topics' ? 'active' : ''}">
+              <span>📝</span> Журнал тем (КТП)
+            </button>
+            <button onclick="navTo('journal_extra')" class="sidebar-item sub-item ${activePage === 'journal_extra' ? 'active' : ''}">
+              <span>🧭</span> Екскурсії, БЖД, зауваження
+            </button>
+          </div>
+        ` : ''}
+      </div>
+
+      ${(isAdmin || homeroomClass) ? `
+        <button onclick="navTo('homeroom')" class="sidebar-item ${activePage === 'homeroom' ? 'active' : ''}">
+          <span>📋</span> Журнал класного керівника
+        </button>
+      ` : ''}
+
+      <button onclick="navTo('tests')" class="sidebar-item ${activePage === 'tests' ? 'active' : ''}">
+        <span>✅</span> Зробити тест
+      </button>
+
+      <div class="border-t border-sky-100 my-2"></div>
+      <button onclick="navTo('settings')" class="sidebar-item ${activePage === 'settings' ? 'active' : ''}">
+        <span>⚙️</span> Налаштування
+      </button>
+      <button onclick="logout()" class="sidebar-item text-red-600 hover:bg-red-50">
+        <span>🚪</span> Вихід
+      </button>
+    `;
+  } else if (isStudent) {
+    sidebarLinks = `
+      <div class="text-[11px] font-bold uppercase tracking-wider text-sky-700/70 px-3 pt-2 pb-1">Кабінет учня</div>
+      <button onclick="navTo('student_diary')" class="sidebar-item ${activePage === 'student_diary' ? 'active' : ''}">
+        <span>📅</span> Щоденник та ДЗ
+      </button>
+      <button onclick="navTo('student_grades')" class="sidebar-item ${activePage === 'student_grades' ? 'active' : ''}">
+        <span>📊</span> Мої оцінки
+      </button>
+      <button onclick="navTo('student_tests')" class="sidebar-item ${activePage === 'student_tests' ? 'active' : ''}">
+        <span>✅</span> Онлайн-тести
+      </button>
+      <div class="border-t border-sky-100 my-2"></div>
+      <button onclick="logout()" class="sidebar-item text-red-600 hover:bg-red-50">
+        <span>🚪</span> Вихід
+      </button>
+    `;
+  }
+
+  return `
+    <header class="sky-header text-white h-14 px-4 flex items-center justify-between sticky top-0 z-30 shadow-sm">
+      <div class="flex items-center gap-3">
+        <button onclick="mobileMenuOpen = !mobileMenuOpen; render();" class="lg:hidden p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white">☰</button>
+        <div class="flex items-center gap-2.5 cursor-pointer" onclick="showSplash()">
+          <div class="w-8 h-8 rounded-lg bg-white text-sky-600 font-extrabold text-sm flex items-center justify-center">US</div>
+          <div>
+            <div class="font-bold text-sm sm:text-base leading-none">UKRAINE SCHOOL</div>
+            <div class="text-[11px] text-sky-100 hidden sm:block">${db.school.name}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 sm:gap-3 text-xs">
+        <span class="bg-emerald-400/25 border border-white/30 px-2 py-0.5 rounded-full hidden sm:inline">💾 Збережено</span>
+        <span class="font-semibold truncate max-w-[140px] sm:max-w-none">${currentUser.user.name}</span>
+      </div>
+    </header>
+
+    <div class="flex-1 flex relative">
+      ${mobileMenuOpen ? `<div onclick="mobileMenuOpen=false; render();" class="fixed inset-0 bg-slate-900/40 z-30 lg:hidden"></div>` : ''}
+
+      <aside class="${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:static inset-y-0 left-0 z-40 w-64 bg-white border-r border-sky-200 flex flex-col justify-between transition-transform duration-200 pt-14 lg:pt-0">
+        <div class="p-3 space-y-1 overflow-y-auto flex-1">
+          ${sidebarLinks}
+        </div>
+        <div class="p-3 border-t border-sky-100 bg-sky-50/70 flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-full bg-sky-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+            ${currentUser.user.name.slice(0, 2).toUpperCase()}
+          </div>
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-800 truncate">${currentUser.user.name}</div>
+            <div class="text-[11px] text-slate-500 truncate">${db.school.name}</div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="flex-1 p-3 sm:p-6 overflow-x-hidden max-w-full">
+        ${innerHtml}
+      </main>
+    </div>
+  `;
+}
+
+function navTo(page) {
+  saveDB();
+  activePage = page;
+  mobileMenuOpen = false;
+  render();
+}
+
+// ==================== ГОЛОВНА ====================
+function renderHomePage() {
+  return `
+    <div class="space-y-6">
+      <div class="card p-5 bg-gradient-to-r from-sky-500 to-blue-600 text-white flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 class="text-xl sm:text-2xl font-bold">Панель управління школою «UKRAINE SCHOOL»</h1>
+          <p class="text-xs sm:text-sm text-sky-100 mt-1">Створюйте класи, предмети, вчителів, учнів та розклад — усе зберігається автоматично</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="openCreateClassModal()" class="bg-white text-sky-700 hover:bg-sky-50 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold shadow">+ Створити клас</button>
+          <button onclick="openCreateSubjectModal()" class="bg-white text-sky-700 hover:bg-sky-50 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold shadow">+ Створити предмет</button>
+          <button onclick="openCreateTeacherModal()" class="bg-sky-900/40 hover:bg-sky-900/60 border border-white/30 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold">+ Створити вчителя</button>
+          <button onclick="openCreateStudentModal()" class="bg-sky-900/40 hover:bg-sky-900/60 border border-white/30 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold">+ Створити учня</button>
+        </div>
+      </div>
+
+      <div class="grid md:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="card p-4 space-y-3">
+          <div class="flex items-center justify-between border-b border-sky-100 pb-2">
+            <h3 class="font-bold text-sky-950 text-sm">Класи (${db.classes.length})</h3>
+            <button onclick="openCreateClassModal()" class="text-xs bg-sky-100 text-sky-700 px-2.5 py-1 rounded-lg font-semibold">+ Створити</button>
+          </div>
+          <div class="space-y-2 text-xs">
+            ${db.classes.length === 0 ? '<p class="text-slate-400 py-3 text-center">Ще немає класів</p>' : ''}
+            ${db.classes.map(c => {
+              const ct = db.teachers.find(t => t.id === c.classTeacherId);
+              return `
+                <div class="p-2.5 rounded-lg bg-sky-50/70 border border-sky-100 flex items-center justify-between">
+                  <div>
+                    <div class="font-bold text-sky-900 text-sm">${c.name}</div>
+                    <div class="text-[11px] text-slate-500">Кл. кер.: ${ct ? ct.name : 'не призначено'}</div>
+                  </div>
+                  <button onclick="db.classes=db.classes.filter(x=>x.id!=='${c.id}'); saveDB(); render();" class="text-red-400 hover:text-red-600">✕</button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="card p-4 space-y-3">
+          <div class="flex items-center justify-between border-b border-sky-100 pb-2">
+            <h3 class="font-bold text-sky-950 text-sm">Предмети (${db.subjects.length})</h3>
+            <button onclick="openCreateSubjectModal()" class="text-xs bg-sky-100 text-sky-700 px-2.5 py-1 rounded-lg font-semibold">+ Створити</button>
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-xs">
+            ${db.subjects.length === 0 ? '<p class="text-slate-400 py-3 text-center w-full">Ще немає предметів</p>' : ''}
+            ${db.subjects.map(s => `
+              <span class="inline-flex items-center gap-1.5 bg-sky-50 border border-sky-200 text-sky-900 px-2.5 py-1 rounded-lg font-medium">
+                ${s.name}
+                <button onclick="db.subjects=db.subjects.filter(x=>x.id!=='${s.id}'); saveDB(); render();" class="text-slate-400 hover:text-red-600">&times;</button>
+              </span>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="card p-4 space-y-3">
+          <div class="flex items-center justify-between border-b border-sky-100 pb-2">
+            <h3 class="font-bold text-sky-950 text-sm">Вчителі (${db.teachers.length})</h3>
+            <button onclick="openCreateTeacherModal()" class="text-xs bg-sky-100 text-sky-700 px-2.5 py-1 rounded-lg font-semibold">+ Створити</button>
+          </div>
+          <div class="space-y-2 text-xs">
+            ${db.teachers.length === 0 ? '<p class="text-slate-400 py-3 text-center">Ще немає вчителів</p>' : ''}
+            ${db.teachers.map(t => `
+              <div class="p-2 rounded-lg bg-slate-50 border flex items-center justify-between">
+                <div>
+                  <div class="font-semibold text-slate-800">${t.name}</div>
+                  <div class="text-[11px] text-slate-500">Логін: <code>${t.login}</code> • Пароль: <code>${t.password}</code></div>
+                </div>
+                <button onclick="db.teachers=db.teachers.filter(x=>x.id!=='${t.id}'); saveDB(); render();" class="text-red-400 hover:text-red-600">✕</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="card p-4 space-y-3">
+          <div class="flex items-center justify-between border-b border-sky-100 pb-2">
+            <h3 class="font-bold text-sky-950 text-sm">Учні (${db.students.length})</h3>
+            <button onclick="openCreateStudentModal()" class="text-xs bg-sky-100 text-sky-700 px-2.5 py-1 rounded-lg font-semibold">+ Створити</button>
+          </div>
+          <div class="space-y-2 text-xs max-h-72 overflow-y-auto">
+            ${db.students.length === 0 ? '<p class="text-slate-400 py-3 text-center">Ще немає учнів</p>' : ''}
+            ${db.students.map(st => {
+              const cls = db.classes.find(c => c.id === st.classId)?.name || '—';
+              return `
+                <div class="p-2 rounded-lg bg-slate-50 border flex items-center justify-between">
+                  <div>
+                    <div class="font-semibold text-slate-800">${st.name} <span class="text-sky-600">(${cls})</span></div>
+                    <div class="text-[11px] text-slate-500">Логін: <code>${st.login}</code> • Пароль: <code>${st.password}</code></div>
+                  </div>
+                  <button onclick="db.students=db.students.filter(x=>x.id!=='${st.id}'); saveDB(); render();" class="text-red-400 hover:text-red-600">✕</button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function openCreateClassModal() {
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-4">Створити клас</h3>
+    <form onsubmit="saveNewClass(event)" class="space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">Назва класу *</label>
+        <input type="text" id="mClassName" required placeholder="Напр.: 7-А" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Класний керівник</label>
+        <select id="mClassTeacher" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+          <option value="">-- Обрати пізніше --</option>
+          ${db.teachers.map(t => `<option value="${t.id}">${t.name}</option>`).join('')}
+        </select>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Скасувати</button>
+        <button type="submit" class="sky-btn px-4 py-2 rounded-lg font-semibold">Створити клас</button>
+      </div>
+    </form>
+  `);
+}
+function saveNewClass(e) {
+  e.preventDefault();
+  db.classes.push({ id: 'c_' + Date.now(), name: document.getElementById('mClassName').value.trim(), classTeacherId: document.getElementById('mClassTeacher').value });
+  saveDB(); closeModal(); render();
+}
+
+function openCreateSubjectModal() {
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-4">Створити предмет</h3>
+    <form onsubmit="saveNewSubject(event)" class="space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">Назва предмета *</label>
+        <input type="text" id="mSubjName" required placeholder="Напр.: Географія" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Скасувати</button>
+        <button type="submit" class="sky-btn px-4 py-2 rounded-lg font-semibold">Створити предмет</button>
+      </div>
+    </form>
+  `);
+}
+function saveNewSubject(e) {
+  e.preventDefault();
+  db.subjects.push({ id: 's_' + Date.now(), name: document.getElementById('mSubjName').value.trim() });
+  saveDB(); closeModal(); render();
+}
+
+function openCreateTeacherModal() {
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-4">Створити вчителя</h3>
+    <form onsubmit="saveNewTeacher(event)" class="space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">ПІБ Вчителя *</label>
+        <input type="text" id="mTeachName" required class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block font-medium mb-1">Логін *</label>
+          <input type="text" id="mTeachLogin" required class="w-full border border-sky-200 rounded-lg px-3 py-2">
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Пароль *</label>
+          <input type="text" id="mTeachPass" required value="1234" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Скасувати</button>
+        <button type="submit" class="sky-btn px-4 py-2 rounded-lg font-semibold">Створити вчителя</button>
+      </div>
+    </form>
+  `);
+}
+function saveNewTeacher(e) {
+  e.preventDefault();
+  db.teachers.push({ id: 't_' + Date.now(), name: document.getElementById('mTeachName').value.trim(), login: document.getElementById('mTeachLogin').value.trim(), password: document.getElementById('mTeachPass').value.trim() });
+  saveDB(); closeModal(); render();
+}
+
+function openCreateStudentModal() {
+  if (db.classes.length === 0) return alert('Спочатку створіть клас!');
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-4">Створити учня</h3>
+    <form onsubmit="saveNewStudent(event)" class="space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">ПІБ Учня *</label>
+        <input type="text" id="mStudName" required class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Клас *</label>
+        <select id="mStudClass" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+          ${db.classes.map(c => `<option value="${c.id}">${c.name}</option>`).join('')}
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block font-medium mb-1">Логін *</label>
+          <input type="text" id="mStudLogin" required class="w-full border border-sky-200 rounded-lg px-3 py-2">
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Пароль *</label>
+          <input type="text" id="mStudPass" required value="1234" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Скасувати</button>
+        <button type="submit" class="sky-btn px-4 py-2 rounded-lg font-semibold">Створити учня</button>
+      </div>
+    </form>
+  `);
+}
+function saveNewStudent(e) {
+  e.preventDefault();
+  db.students.push({ id: 'st_' + Date.now(), name: document.getElementById('mStudName').value.trim(), classId: document.getElementById('mStudClass').value, login: document.getElementById('mStudLogin').value.trim(), password: document.getElementById('mStudPass').value.trim() });
+  saveDB(); closeModal(); render();
+}
+
+// ==================== РОЗКЛАД ====================
+function renderSchedulePage() {
+  const days = ['Понеділок', 'Вівторок', 'Середа', 'Четвер', 'П’ятниця'];
+  const slots = [1, 2, 3, 4, 5, 6, 7];
+  const realLessons = db.lessons.filter(l => (l.kind || 'lesson') === 'lesson');
+
+  return `
+    <div class="space-y-4">
+      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-bold text-sky-950">Розклад уроків</h2>
+          <p class="text-xs text-slate-500">Кожен урок створює стовпчик з датою в журналі</p>
+        </div>
+        <button onclick="openCreateScheduleModal()" class="sky-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold shadow">+ Створити урок у розкладі</button>
+      </div>
+
+      <div class="card overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs sm:text-sm border-collapse min-w-[720px]">
+            <thead>
+              <tr class="bg-sky-50 border-b border-sky-200 text-sky-900">
+                <th class="p-3 border-r border-sky-100 w-16 text-center">Урок</th>
+                ${days.map(d => `<th class="p-3 border-r border-sky-100 text-center font-bold">${d}</th>`).join('')}
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-sky-100">
+              ${slots.map(num => `
+                <tr>
+                  <td class="p-3 border-r border-sky-100 text-center font-bold text-sky-700 bg-sky-50/40">№${num}</td>
+                  ${days.map(day => {
+                    const cellLessons = realLessons.filter(l => l.dayOfWeek === day && Number(l.lessonNum) === num);
+                    return `
+                      <td class="p-2 border-r border-sky-100 align-top min-w-[140px]">
+                        <div class="space-y-1.5">
+                          ${cellLessons.map(l => {
+                            const cls = db.classes.find(c => c.id === l.classId)?.name || '—';
+                            const subj = db.subjects.find(s => s.id === l.subjectId)?.name || '—';
+                            return `
+                              <div class="p-2 rounded-lg bg-sky-50 border border-sky-200 relative group">
+                                <div class="font-bold text-sky-900">${subj}</div>
+                                <div class="text-[11px] font-semibold text-sky-700">${cls} • ${l.date}</div>
+                                <button onclick="db.lessons=db.lessons.filter(x=>x.id!=='${l.id}'); saveDB(); render();"
+                                        class="hidden group-hover:block absolute top-1 right-1 text-red-500 text-xs bg-white rounded px-1">✕</button>
+                              </div>
+                            `;
+                          }).join('')}
+                        </div>
+                      </td>
+                    `;
+                  }).join('')}
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function openCreateScheduleModal() {
+  if (db.classes.length === 0 || db.subjects.length === 0) return alert('Спочатку створіть клас і предмет!');
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-4">Створити урок у розкладі</h3>
+    <form onsubmit="saveScheduleLesson(event)" class="space-y-3 text-sm">
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block font-medium mb-1">Клас *</label>
+          <select id="scClass" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+            ${db.classes.map(c => `<option value="${c.id}">${c.name}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Предмет *</label>
+          <select id="scSubject" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+            ${db.subjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-2">
+        <div>
+          <label class="block font-medium mb-1">День</label>
+          <select id="scDay" class="w-full border border-sky-200 rounded-lg px-2 py-2">
+            <option>Понеділок</option><option>Вівторок</option><option>Середа</option><option>Четвер</option><option>П’ятниця</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Дата *</label>
+          <input type="date" id="scDate" value="2026-12-16" required class="w-full border border-sky-200 rounded-lg px-2 py-2">
+        </div>
+        <div>
+          <label class="block font-medium mb-1">№ уроку</label>
+          <input type="number" id="scNum" min="1" max="8" value="1" class="w-full border border-sky-200 rounded-lg px-2 py-2">
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Скасувати</button>
+        <button type="submit" class="sky-btn px-4 py-2 rounded-lg font-semibold">Створити</button>
+      </div>
+    </form>
+  `);
+}
+
+function saveScheduleLesson(e) {
+  e.preventDefault();
+  const maxOrder = db.lessons.reduce((m, x) => Math.max(m, x.order ?? 0), 0);
+  db.lessons.push({
+    id: 'l_' + Date.now(),
+    order: maxOrder + 1,
+    kind: 'lesson',
+    classId: document.getElementById('scClass').value,
+    subjectId: document.getElementById('scSubject').value,
+    dayOfWeek: document.getElementById('scDay').value,
+    date: document.getElementById('scDate').value,
+    lessonNum: Number(document.getElementById('scNum').value),
+    type: 'Поточний урок',
+    topic: '',
+    homework: ''
+  });
+  saveDB(); closeModal(); render();
+}
+
+// ==================== ЖУРНАЛ ОЦІНОК ====================
+function ensureDefaultSelections() {
+  if (!selClassId || !db.classes.some(c => c.id === selClassId)) selClassId = db.classes[0]?.id || '';
+  if (!selSubjectId || !db.subjects.some(s => s.id === selSubjectId)) selSubjectId = db.subjects[0]?.id || '';
+}
+
+function getCellValue(lessonId, studentId) {
+  const raw = db.grades[`${lessonId}_${studentId}`];
+  if (!raw) return '';
+  return typeof raw === 'string' ? raw : (raw.value || '');
+}
+
+function calcPeriodAverage(orderedColumns, avgColIndex, studentId) {
+  const prevFinalIdx = (() => {
+    for (let i = avgColIndex - 1; i >= 0; i--) {
+      if (orderedColumns[i].kind === 'final_col') return i;
+    }
+    return -1;
+  })();
+
+  const nums = [];
+  for (let i = prevFinalIdx + 1; i < avgColIndex; i++) {
+    const col = orderedColumns[i];
+    if ((col.kind || 'lesson') === 'lesson') {
+      const val = getCellValue(col.id, studentId);
+      const n = Number(val.replace(',', '.'));
+      if (!isNaN(n) && n >= 1 && n <= 12) {
+        nums.push(n);
+      }
+    }
+  }
+  if (!nums.length) return '—';
+  return (nums.reduce((a, b) => a + b, 0) / nums.length).toFixed(1);
+}
+
+function renderJournalGradesPage() {
+  ensureDefaultSelections();
+
+  const cols = db.lessons
+    .filter(l => l.classId === selClassId && l.subjectId === selSubjectId)
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.date.localeCompare(b.date));
+
+  const students = db.students.filter(s => s.classId === selClassId);
+
+  return `
+    <div class="space-y-4">
+      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div>
+            <label class="block text-[10px] font-bold uppercase text-sky-700 mb-0.5">Клас</label>
+            <select onchange="selClassId=this.value; render();" class="border border-sky-200 rounded-lg px-3 py-1.5 text-sm font-semibold bg-sky-50/50">
+              ${db.classes.length === 0 ? '<option value="">Немає класів</option>' : ''}
+              ${db.classes.map(c => `<option value="${c.id}" ${c.id === selClassId ? 'selected' : ''}>${c.name}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase text-sky-700 mb-0.5">Предмет</label>
+            <select onchange="selSubjectId=this.value; render();" class="border border-sky-200 rounded-lg px-3 py-1.5 text-sm font-semibold bg-sky-50/50">
+              ${db.subjects.length === 0 ? '<option value="">Немає предметів</option>' : ''}
+              ${db.subjects.map(s => `<option value="${s.id}" ${s.id === selSubjectId ? 'selected' : ''}>${s.name}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="openCreatePeriodPairModal('Тема')" class="sky-btn px-3.5 py-2 rounded-xl text-xs font-semibold shadow">
+            + Тема (2 стовпчики)
+          </button>
+          <button onclick="openCreatePeriodPairModal('Семестр')" class="bg-sky-600 hover:bg-sky-700 text-white px-3.5 py-2 rounded-xl text-xs font-semibold shadow">
+            + Семестр (2 стовпчики)
+          </button>
+          <button onclick="openCreatePeriodPairModal('Рік')" class="bg-blue-700 hover:bg-blue-800 text-white px-3.5 py-2 rounded-xl text-xs font-semibold shadow">
+            + Рік (2 стовпчики)
+          </button>
+        </div>
+      </div>
+
+      <div class="card overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs sm:text-sm border-collapse">
+            <thead>
+              <tr class="bg-sky-100/80 border-b border-sky-200 text-sky-950">
+                <th class="p-3 text-left sticky left-0 bg-sky-100 z-10 min-w-[180px] sm:min-w-[220px] border-r border-sky-200">
+                  № / ПІБ учня
+                </th>
+
+                ${cols.map(col => {
+                  if (col.kind === 'avg_col') {
+                    return `
+                      <th onclick="openColumnInfoModal('${col.id}')"
+                          class="p-2 text-center border-r border-sky-200 min-w-[78px] bg-sky-200/70 text-sky-950 cursor-pointer">
+                        <div class="font-extrabold text-[11px]">СЕР. АРИФМ.</div>
+                        <div class="text-[10px] text-sky-800 truncate max-w-[76px]">${col.label}</div>
+                      </th>
+                    `;
+                  }
+                  if (col.kind === 'final_col') {
+                    return `
+                      <th onclick="openColumnInfoModal('${col.id}')"
+                          class="p-2 text-center border-r border-sky-200 min-w-[78px] bg-slate-200 text-slate-900 cursor-pointer">
+                        <div class="font-extrabold text-[11px]">${col.shortTitle || 'ТЕМ'}</div>
+                        <div class="text-[10px] text-slate-600 truncate max-w-[76px]">${col.label}</div>
+                      </th>
+                    `;
+                  }
+                  const shortDate = col.date ? col.date.slice(5).split('-').reverse().join('.') : '';
+                  return `
+                    <th onclick="openColumnInfoModal('${col.id}')"
+                        class="p-2 text-center border-r border-sky-200 min-w-[66px] cursor-pointer hover:bg-sky-200/60">
+                      <div class="font-bold text-xs">${shortDate}</div>
+                      <div class="text-[10px] text-sky-700 truncate max-w-[64px]">${col.type || 'Урок'}</div>
+                    </th>
+                  `;
+                }).join('')}
+
+                <th class="p-1.5 text-center w-12 bg-sky-50">
+                  <button onclick="openPlusMenuModal()" title="Додати урок або тему/семестр/рік"
+                          class="w-8 h-8 rounded-lg bg-sky-500 hover:bg-sky-600 text-white font-bold text-lg inline-flex items-center justify-center shadow">
+                    +
+                  </button>
+                </th>
+              </tr>
+            </thead>
+
+            <tbody class="divide-y divide-sky-100">
+              ${students.length === 0 ? `
+                <tr><td colspan="${cols.length + 2}" class="p-8 text-center text-slate-400 text-sm">У цьому класі ще немає учнів.</td></tr>
+              ` : ''}
+
+              ${students.map((st, idx) => {
+                const cells = cols.map((col, colIdx) => {
+                  if (col.kind === 'avg_col') {
+                    const avgVal = calcPeriodAverage(cols, colIdx, st.id);
+                    return `
+                      <td class="h-11 border-r border-sky-200 text-center font-extrabold bg-sky-50/90 text-sky-900">
+                        ${avgVal}
+                      </td>
+                    `;
+                  }
+
+                  const raw = db.grades[`${col.id}_${st.id}`] || {};
+                  const val = typeof raw === 'string' ? raw : (raw.value || '');
+                  const hasNote = raw.noteTeacher || raw.noteParent || raw.noteStudent;
+                  const isAbsent = val.toUpperCase() === 'Н';
+                  const isFinal = col.kind === 'final_col';
+
+                  return `
+                    <td onclick="openGradeCellModal('${col.id}', '${st.id}')"
+                        class="h-11 border-r border-sky-100 text-center cursor-pointer relative hover:bg-sky-50 ${isFinal ? 'bg-slate-100/90 font-bold' : ''}">
+                      <span class="font-semibold ${isAbsent ? 'text-red-600' : 'text-slate-800'}">${val}</span>
+                      ${hasNote ? `<span class="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400"></span>` : ''}
+                    </td>
+                  `;
+                }).join('');
+
+                return `
+                  <tr class="hover:bg-sky-50/40">
+                    <td class="p-2.5 font-medium sticky left-0 bg-white border-r border-sky-100 z-10 text-slate-800">
+                      ${idx + 1}. ${st.name}
+                    </td>
+                    ${cells}
+                    <td class="bg-sky-50/20"></td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function openPlusMenuModal() {
+  if (!selClassId || !selSubjectId) return alert('Спочатку створіть та оберіть клас і предмет!');
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-3">Оберіть дію для журналу</h3>
+    <div class="grid sm:grid-cols-2 gap-2.5 text-sm">
+      <button onclick="closeModal(); openCreateLessonColumnModal();" class="p-3 rounded-xl border border-sky-200 hover:bg-sky-50 text-left">
+        <div class="font-bold text-sky-900">+ Урок / Робота</div>
+        <div class="text-xs text-slate-500">Поточний урок, самостійна, контрольна...</div>
+      </button>
+      <button onclick="closeModal(); openCreatePeriodPairModal('Тема');" class="p-3 rounded-xl border border-sky-200 hover:bg-sky-50 text-left">
+        <div class="font-bold text-sky-900">+ Тема (2 стовпчики)</div>
+        <div class="text-xs text-slate-500">Середнє арифметичне за тему + Тематична</div>
+      </button>
+      <button onclick="closeModal(); openCreatePeriodPairModal('Семестр');" class="p-3 rounded-xl border border-sky-200 hover:bg-sky-50 text-left">
+        <div class="font-bold text-sky-900">+ Семестр (2 стовпчики)</div>
+        <div class="text-xs text-slate-500">Середнє арифметичне + Семестрова</div>
+      </button>
+      <button onclick="closeModal(); openCreatePeriodPairModal('Рік');" class="p-3 rounded-xl border border-sky-200 hover:bg-sky-50 text-left">
+        <div class="font-bold text-sky-900">+ Рік (2 стовпчики)</div>
+        <div class="text-xs text-slate-500">Середнє арифметичне + Річна</div>
+      </button>
+    </div>
+  `);
+}
+
+function openCreateLessonColumnModal() {
+  const types = ['Поточний урок', 'Самостійна робота', 'Контрольна робота', 'Лабораторна робота', 'Зошит', 'Усне опитування'];
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-4">Додати стовпчик уроку</h3>
+    <form onsubmit="saveLessonColumn(event)" class="space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">Тип уроку</label>
+        <select id="lcType" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+          ${types.map(t => `<option value="${t}">${t}</option>`).join('')}
+        </select>
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Дата *</label>
+        <input type="date" id="lcDate" value="2026-12-16" required class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Скасувати</button>
+        <button type="submit" class="sky-btn px-5 py-2 rounded-lg font-semibold">Додати</button>
+      </div>
+    </form>
+  `);
+}
+
+function saveLessonColumn(e) {
+  e.preventDefault();
+  const maxOrder = db.lessons.reduce((m, x) => Math.max(m, x.order ?? 0), 0);
+  db.lessons.push({
+    id: 'l_' + Date.now(),
+    order: maxOrder + 1,
+    kind: 'lesson',
+    classId: selClassId,
+    subjectId: selSubjectId,
+    dayOfWeek: 'Середа',
+    date: document.getElementById('lcDate').value,
+    lessonNum: maxOrder + 1,
+    type: document.getElementById('lcType').value,
+    topic: '',
+    homework: ''
+  });
+  saveDB(); closeModal(); render();
+}
+
+function openCreatePeriodPairModal(periodType) {
+  if (!selClassId || !selSubjectId) return alert('Спочатку створіть та оберіть клас і предмет!');
+
+  const existingPairs = db.lessons.filter(
+    l => l.classId === selClassId && l.subjectId === selSubjectId && l.kind === 'final_col' && l.periodType === periodType
+  ).length;
+
+  const defaultLabel = periodType === 'Тема'
+    ? `Тема ${existingPairs + 1}`
+    : periodType === 'Семестр'
+      ? `${existingPairs + 1} семестр`
+      : `${db.school.academicYear} рік`;
+
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-3">Створити: ${periodType} (2 стовпчики)</h3>
+    <p class="text-xs text-slate-500 mb-4">
+      Автоматично додасться <b>1-й стовпчик</b> (середнє арифметичне тільки за цей період) та <b>2-й стовпчик</b> (оцінка за ${periodType.toLowerCase()}).
+    </p>
+    <form onsubmit="savePeriodPair(event, '${periodType}')" class="space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">Назва (${periodType}) *</label>
+        <input type="text" id="prLabel" value="${defaultLabel}" required class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Скасувати</button>
+        <button type="submit" class="sky-btn px-5 py-2 rounded-lg font-semibold">Створити 2 стовпчики</button>
+      </div>
+    </form>
+  `);
+}
+
+function savePeriodPair(e, periodType) {
+  e.preventDefault();
+  const label = document.getElementById('prLabel').value.trim();
+  const maxOrder = db.lessons.reduce((m, x) => Math.max(m, x.order ?? 0), 0);
+  const now = Date.now();
+  const shortTitle = periodType === 'Тема' ? 'ТЕМ' : periodType === 'Семестр' ? 'СЕМ' : 'РІК';
+
+  db.lessons.push({
+    id: 'avg_' + now,
+    order: maxOrder + 1,
+    kind: 'avg_col',
+    periodType,
+    label,
+    classId: selClassId,
+    subjectId: selSubjectId,
+    date: new Date().toISOString().slice(0, 10),
+    type: `Сер. (${label})`
+  });
+
+  db.lessons.push({
+    id: 'fin_' + (now + 1),
+    order: maxOrder + 2,
+    kind: 'final_col',
+    periodType,
+    shortTitle,
+    label,
+    classId: selClassId,
+    subjectId: selSubjectId,
+    date: new Date().toISOString().slice(0, 10),
+    type: label
+  });
+
+  saveDB(); closeModal(); render();
+}
+
+function openGradeCellModal(lessonId, studentId) {
+  const lesson = db.lessons.find(l => l.id === lessonId);
+  const student = db.students.find(s => s.id === studentId);
+  const cls = db.classes.find(c => c.id === lesson.classId)?.name || '';
+  const subj = db.subjects.find(s => s.id === lesson.subjectId)?.name || '';
+
+  const key = `${lessonId}_${studentId}`;
+  const raw = db.grades[key] || {};
+  const data = typeof raw === 'string' ? { value: raw } : raw;
+
+  openModal(`
+    <div class="flex items-center justify-between border-b border-sky-100 pb-3 mb-3">
+      <h3 class="text-lg font-bold text-slate-900">Оцінювання</h3>
+      <button onclick="closeModal()" class="text-slate-400 hover:text-slate-600 text-2xl leading-none">&times;</button>
+    </div>
+
+    <div class="grid grid-cols-3 gap-2 bg-sky-50/70 p-3 rounded-xl text-xs mb-4 border border-sky-100">
+      <div><span class="text-slate-400 block">ДАТА</span><b>${lesson.date}</b></div>
+      <div><span class="text-slate-400 block">КЛАС</span><b>${cls}</b></div>
+      <div><span class="text-slate-400 block">ПРЕДМЕТ</span><b>${subj}</b></div>
+      <div class="col-span-3 pt-1 border-t border-sky-100"><span class="text-slate-400">УЧЕНЬ:</span> <b>${student.name}</b></div>
+    </div>
+
+    <form onsubmit="saveGradeCellData(event, '${lessonId}', '${studentId}')" class="space-y-4 text-sm">
+      <div>
+        <label class="block font-semibold text-sky-900 mb-1.5">Оцінка (1–12) або відвідування (Н)</label>
+        <div class="flex flex-wrap gap-1.5 mb-2">
+          ${['12','11','10','9','8','7','6','5','4','3','2','1','Н',''].map(mark => `
+            <button type="button" onclick="document.getElementById('cellGradeVal').value='${mark}'"
+              class="px-2.5 py-1 rounded-lg border text-xs font-bold ${mark === 'Н' ? 'border-red-300 text-red-600 bg-red-50' : 'border-sky-200 hover:bg-sky-100 text-sky-900'}">
+              ${mark === '' ? 'Очистити' : mark}
+            </button>
+          `).join('')}
+        </div>
+        <input type="text" id="cellGradeVal" value="${data.value || ''}" class="w-full border border-sky-200 rounded-xl px-3 py-2 font-bold text-center text-base">
+      </div>
+
+      <div class="space-y-2 border-t border-sky-100 pt-3">
+        <div class="text-xs font-bold uppercase text-sky-700">Примітки</div>
+        <input type="text" id="noteTeacher" value="${data.noteTeacher || ''}" placeholder="Примітка вчителю..." class="w-full border border-sky-200 rounded-lg px-3 py-1.5 text-xs">
+        <input type="text" id="noteParent" value="${data.noteParent || ''}" placeholder="Примітка батькам..." class="w-full border border-sky-200 rounded-lg px-3 py-1.5 text-xs">
+        <input type="text" id="noteStudent" value="${data.noteStudent || ''}" placeholder="Примітка учню..." class="w-full border border-sky-200 rounded-lg px-3 py-1.5 text-xs">
+      </div>
+
+      <div class="border-t border-sky-100 pt-3">
+        <label class="block text-xs font-bold uppercase text-sky-700 mb-1">Домашнє завдання</label>
+        <input type="text" id="cellLessonHw" value="${lesson.homework || ''}" class="w-full border border-sky-200 rounded-lg px-3 py-1.5 text-xs">
+      </div>
+
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-xl text-slate-600">Скасувати</button>
+        <button type="submit" class="sky-btn px-5 py-2 rounded-xl font-semibold">Зберегти</button>
+      </div>
+    </form>
+  `);
+}
+
+function saveGradeCellData(e, lessonId, studentId) {
+  e.preventDefault();
+  const key = `${lessonId}_${studentId}`;
+  const value = document.getElementById('cellGradeVal').value.trim().toUpperCase();
+  const noteTeacher = document.getElementById('noteTeacher').value.trim();
+  const noteParent = document.getElementById('noteParent').value.trim();
+  const noteStudent = document.getElementById('noteStudent').value.trim();
+
+  if (!value && !noteTeacher && !noteParent && !noteStudent) {
+    delete db.grades[key];
+  } else {
+    db.grades[key] = { value, noteTeacher, noteParent, noteStudent };
+  }
+
+  const lesson = db.lessons.find(l => l.id === lessonId);
+  if (lesson && document.getElementById('cellLessonHw')) {
+    lesson.homework = document.getElementById('cellLessonHw').value.trim();
+  }
+
+  saveDB(); closeModal(); render();
+}
+
+function openColumnInfoModal(lessonId) {
+  const l = db.lessons.find(x => x.id === lessonId);
+  if (!l) return;
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-3">Стовпчик журналу</h3>
+    <div class="space-y-2 text-sm">
+      <div><b>Назва / Тип:</b> ${l.label || l.type}</div>
+      <div><b>Дата:</b> ${l.date || '—'}</div>
+      <div class="flex justify-between pt-4 border-t">
+        <button onclick="db.lessons=db.lessons.filter(x=>x.id!=='${l.id}'); saveDB(); closeModal(); render();" class="text-red-600 text-xs font-semibold">Видалити стовпчик</button>
+        <button onclick="closeModal()" class="sky-btn px-4 py-1.5 rounded-lg text-xs">Закрити</button>
+      </div>
+    </div>
+  `);
+}
+
+// ==================== ЖУРНАЛ ТЕМ (КТП ВРУЧНУ ТА ЧЕРЕЗ EXCEL) ====================
+function renderJournalTopicsPage() {
+  ensureDefaultSelections();
+  const lessons = db.lessons
+    .filter(l => l.classId === selClassId && l.subjectId === selSubjectId && (l.kind || 'lesson') === 'lesson')
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.date.localeCompare(b.date));
+
+  return `
+    <div class="space-y-4">
+      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div>
+            <label class="block text-[10px] font-bold uppercase text-sky-700 mb-0.5">Клас</label>
+            <select onchange="selClassId=this.value; render();" class="border border-sky-200 rounded-lg px-3 py-1.5 text-sm font-semibold bg-sky-50/50">
+              ${db.classes.map(c => `<option value="${c.id}" ${c.id === selClassId ? 'selected' : ''}>${c.name}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase text-sky-700 mb-0.5">Предмет</label>
+            <select onchange="selSubjectId=this.value; render();" class="border border-sky-200 rounded-lg px-3 py-1.5 text-sm font-semibold bg-sky-50/50">
+              ${db.subjects.map(s => `<option value="${s.id}" ${s.id === selSubjectId ? 'selected' : ''}>${s.name}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="openCreateTopicManualModal()" class="sky-btn px-3.5 py-2 rounded-xl text-xs font-semibold shadow">+ Створити тему вручну</button>
+          <label class="bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl text-xs font-semibold shadow cursor-pointer inline-flex items-center gap-1.5">
+            <span>📊</span> Завантажити КТП з Excel
+            <input type="file" accept=".xlsx,.xls,.csv" onchange="importKTPFromExcel(event)" class="hidden">
+          </label>
+          <button onclick="downloadKTPTemplate()" class="border border-sky-300 text-sky-800 hover:bg-sky-50 px-3 py-2 rounded-xl text-xs font-medium">⬇ Шаблон Excel</button>
+        </div>
+      </div>
+
+      <div class="card overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs sm:text-sm text-left border-collapse">
+            <thead>
+              <tr class="bg-sky-50 border-b border-sky-200 text-sky-900 text-xs uppercase">
+                <th class="p-3 w-12">№</th>
+                <th class="p-3 w-28">Дата</th>
+                <th class="p-3">Тема уроку</th>
+                <th class="p-3">Домашнє завдання</th>
+                <th class="p-3 w-20 text-right">Дії</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-sky-100">
+              ${lessons.length === 0 ? `<tr><td colspan="5" class="p-8 text-center text-slate-400">Тем ще немає. Додайте тему вручну або завантажте Excel.</td></tr>` : ''}
+              ${lessons.map((l, i) => `
+                <tr class="hover:bg-sky-50/40">
+                  <td class="p-3 font-bold text-sky-700">${i + 1}</td>
+                  <td class="p-3 font-medium">${l.date}</td>
+                  <td class="p-3">
+                    <input type="text" value="${l.topic || ''}" placeholder="Тема уроку..."
+                           onchange="l_update('${l.id}', 'topic', this.value)"
+                           class="w-full border border-transparent hover:border-sky-200 focus:border-sky-500 rounded px-2 py-1 bg-transparent focus:bg-white">
+                  </td>
+                  <td class="p-3">
+                    <input type="text" value="${l.homework || ''}" placeholder="Домашнє завдання..."
+                           onchange="l_update('${l.id}', 'homework', this.value)"
+                           class="w-full border border-transparent hover:border-sky-200 focus:border-sky-500 rounded px-2 py-1 bg-transparent focus:bg-white">
+                  </td>
+                  <td class="p-3 text-right">
+                    <button onclick="db.lessons=db.lessons.filter(x=>x.id!=='${l.id}'); saveDB(); render();" class="text-red-400 hover:text-red-600 text-xs">Видалити</button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function l_update(id, field, val) {
+  const l = db.lessons.find(x => x.id === id);
+  if (l) { l[field] = val; saveDB(); }
+}
+
+function openCreateTopicManualModal() {
+  if (!selClassId || !selSubjectId) return alert('Спочатку створіть та оберіть клас і предмет!');
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-4">Створити тему вручну</h3>
+    <form onsubmit="saveTopicManual(event)" class="space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">Дата *</label>
+        <input type="date" id="tpDate" value="2026-12-16" required class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Тема уроку *</label>
+        <input type="text" id="tpTitle" required placeholder="Введіть тему..." class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div>
+        <label class="block font-medium mb-1">Домашнє завдання</label>
+        <input type="text" id="tpHw" placeholder="Введіть ДЗ..." class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Скасувати</button>
+        <button type="submit" class="sky-btn px-4 py-2 rounded-lg font-semibold">Створити</button>
+      </div>
+    </form>
+  `);
+}
+
+function saveTopicManual(e) {
+  e.preventDefault();
+  const maxOrder = db.lessons.reduce((m, x) => Math.max(m, x.order ?? 0), 0);
+  db.lessons.push({
+    id: 'l_' + Date.now(),
+    order: maxOrder + 1,
+    kind: 'lesson',
+    classId: selClassId,
+    subjectId: selSubjectId,
+    dayOfWeek: 'Середа',
+    date: document.getElementById('tpDate').value,
+    lessonNum: maxOrder + 1,
+    type: 'Поточний урок',
+    topic: document.getElementById('tpTitle').value.trim(),
+    homework: document.getElementById('tpHw').value.trim()
+  });
+  saveDB(); closeModal(); render();
+}
+
+function importKTPFromExcel(event) {
+  if (!selClassId || !selSubjectId) return alert('Спочатку створіть та оберіть клас і предмет!');
+  const file = event.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const data = new Uint8Array(e.target.result);
+    const workbook = XLSX.read(data, { type: 'array' });
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: '' });
+    let maxOrder = db.lessons.reduce((m, x) => Math.max(m, x.order ?? 0), 0);
+    let added = 0;
+
+    rows.forEach((row, idx) => {
+      const topic = row['Тема'] || row['Тема уроку'] || Object.values(row)[1] || '';
+      const rawDate = row['Дата'] || Object.values(row)[0] || '';
+      const hw = row['Домашнє завдання'] || row['ДЗ'] || Object.values(row)[2] || '';
+      if (String(topic).trim()) {
+        maxOrder++;
+        const dt = String(rawDate).match(/^\d{4}-\d{2}-\d{2}$/) ? String(rawDate) : new Date(Date.now() + idx * 86400000).toISOString().slice(0, 10);
+        db.lessons.push({
+          id: 'l_xl_' + Date.now() + '_' + idx,
+          order: maxOrder,
+          kind: 'lesson',
+          classId: selClassId,
+          subjectId: selSubjectId,
+          dayOfWeek: 'Понеділок',
+          date: dt,
+          lessonNum: maxOrder,
+          type: 'Поточний урок',
+          topic: String(topic).trim(),
+          homework: String(hw).trim()
+        });
+        added++;
+      }
+    });
+    saveDB();
+    alert(`Імпортовано тем: ${added}`);
+    render();
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function downloadKTPTemplate() {
+  const ws = XLSX.utils.json_to_sheet([
+    { 'Дата': '2026-12-16', 'Тема уроку': 'Вступ до теми', 'Домашнє завдання': '§ 1' },
+    { 'Дата': '2026-12-18', 'Тема уроку': 'Практична робота', 'Домашнє завдання': 'Повторити конспект' }
+  ]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'КТП');
+  XLSX.writeFile(wb, 'KTP_Ukraine_School.xlsx');
+}
+
+// ==================== ТЕСТИ, КЛАСНИЙ КЕРІВНИК, ДОДАТКОВІ ЖУРНАЛИ, НАЛАШТУВАННЯ, УЧЕНЬ ====================
+function renderTestsPage() {
+  return `
+    <div class="space-y-4">
+      <div class="card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-bold text-sky-950">Конструктор онлайн-тестів</h2>
+          <p class="text-xs text-slate-500">Створюйте тести для класів</p>
+        </div>
+        <button onclick="openCreateTestModal()" class="sky-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold shadow">+ Створити тест</button>
+      </div>
+      <div class="grid md:grid-cols-2 gap-4">
+        ${db.tests.length === 0 ? '<div class="card p-8 text-center text-slate-400 text-sm md:col-span-2">Тестів ще немає.</div>' : ''}
+        ${db.tests.map(t => {
+          const cls = db.classes.find(c => c.id === t.classId)?.name || 'Клас';
+          const subj = db.subjects.find(s => s.id === t.subjectId)?.name || 'Предмет';
+          return `
+            <div class="card p-4 space-y-2">
+              <div class="flex justify-between items-center">
+                <span class="text-xs font-bold bg-sky-100 text-sky-800 px-2.5 py-0.5 rounded-full">${cls} • ${subj}</span>
+                <button onclick="db.tests=db.tests.filter(x=>x.id!=='${t.id}'); saveDB(); render();" class="text-red-400 text-xs">✕</button>
+              </div>
+              <div class="font-bold text-base text-slate-900">${t.title}</div>
+              <div class="text-xs text-slate-500">Питань: ${t.questions.length}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function openCreateTestModal() {
+  openModal(`
+    <h3 class="text-lg font-bold text-sky-950 mb-3">Створити тест</h3>
+    <form onsubmit="saveNewTest(event)" class="space-y-3 text-sm">
+      <div>
+        <label class="block font-medium mb-1">Назва тесту *</label>
+        <input type="text" id="testTitle" required class="w-full border border-sky-200 rounded-lg px-3 py-2">
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block font-medium mb-1">Клас</label>
+          <select id="testClass" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+            ${db.classes.map(c => `<option value="${c.id}">${c.name}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="block font-medium mb-1">Предмет</label>
+          <select id="testSubj" class="w-full border border-sky-200 rounded-lg px-3 py-2">
+            ${db.subjects.map(s => `<option value="${s.id}">${s.name}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="p-3 bg-sky-50 rounded-xl border border-sky-200 space-y-2">
+        <input type="text" id="tq1" required placeholder="Запитання №1..." class="w-full border border-sky-200 rounded-lg px-3 py-1.5 bg-white">
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <input type="text" id="tq1_o1" required placeholder="Правильна відповідь" class="border border-emerald-300 rounded px-2 py-1.5 bg-white">
+          <input type="text" id="tq1_o2" required placeholder="Варіант 2" class="border rounded px-2 py-1.5 bg-white">
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Скасувати</button>
+        <button type="submit" class="sky-btn px-5 py-2 rounded-lg font-semibold">Зберегти тест</button>
+      </div>
+    </form>
+  `);
+}
+
+function saveNewTest(e) {
+  e.preventDefault();
+  db.tests.push({
+    id: 'test_' + Date.now(),
+    title: document.getElementById('testTitle').value.trim(),
+    classId: document.getElementById('testClass').value,
+    subjectId: document.getElementById('testSubj').value,
+    questions: [{
+      q: document.getElementById('tq1').value.trim(),
+      options: [document.getElementById('tq1_o1').value.trim(), document.getElementById('tq1_o2').value.trim()],
+      correct: 0
+    }]
+  });
+  saveDB(); closeModal(); render();
+}
+
+function renderHomeroomPage() {
+  const myClass = currentUser.role === 'teacher'
+    ? db.classes.find(c => c.classTeacherId === currentUser.user.id)
+    : db.classes.find(c => c.id === selClassId) || db.classes[0];
+  if (!myClass) return `<div class="card p-6 text-sm text-slate-500">Клас не призначено.</div>`;
+
+  const students = db.students.filter(s => s.classId === myClass.id);
+  const classLessons = db.lessons.filter(l => l.classId === myClass.id && (l.kind || 'lesson') === 'lesson');
+
+  return `
+    <div class="card p-5 space-y-4">
+      <h2 class="text-lg font-bold text-sky-950">Журнал класного керівника — ${myClass.name} клас</h2>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs sm:text-sm border-collapse">
+          <thead>
+            <tr class="bg-sky-100 border-b border-sky-200">
+              <th class="p-3 text-left border-r">Учень</th>
+              ${classLessons.map(l => `<th class="p-2 text-center border-r">${l.date.slice(5)}</th>`).join('')}
+              <th class="p-3 text-center bg-red-50 text-red-700">Пропусків (Н)</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y">
+            ${students.map((st, i) => {
+              let nCount = 0;
+              const tds = classLessons.map(l => {
+                const v = getCellValue(l.id, st.id).toUpperCase();
+                if (v === 'Н') nCount++;
+                return `<td class="p-2 text-center border-r font-bold ${v === 'Н' ? 'text-red-600 bg-red-50' : 'text-slate-300'}">${v === 'Н' ? 'Н' : '·'}</td>`;
+              }).join('');
+              return `<tr><td class="p-2.5 font-medium border-r">${i+1}. ${st.name}</td>${tds}<td class="p-2.5 text-center font-bold text-red-600">${nCount}</td></tr>`;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function renderExtraLogsPage() {
+  return `
+    <div class="card p-5 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-lg font-bold text-sky-950">Екскурсії, БЖД та зауваження</h2>
+        <button onclick="const t=prompt('Введіть запис:'); if(t){db.extraLogs.push({id:'ex_'+Date.now(),date:new Date().toISOString().slice(0,10),text:t}); saveDB(); render();}" class="sky-btn px-4 py-2 rounded-xl text-xs font-semibold">+ Створити запис</button>
+      </div>
+      <div class="divide-y text-sm">
+        ${db.extraLogs.length === 0 ? '<p class="text-slate-400 py-4 text-center">Записів поки немає</p>' : ''}
+        ${db.extraLogs.map(x => `<div class="py-2.5 flex justify-between"><span><b>${x.date}:</b> ${x.text}</span><button onclick="db.extraLogs=db.extraLogs.filter(i=>i.id!=='${x.id}'); saveDB(); render();" class="text-red-400 text-xs">✕</button></div>`).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderSettingsPage() {
+  return `
+    <div class="card max-w-xl p-6 space-y-4">
+      <h2 class="text-lg font-bold text-sky-950">Налаштування закладу</h2>
+      <form onsubmit="event.preventDefault(); db.school.name=document.getElementById('stName').value.trim(); db.school.city=document.getElementById('stCity').value.trim(); saveDB(); alert('Збережено!'); render();" class="space-y-3 text-sm">
+        <div><label class="block font-medium mb-1">Назва школи</label><input type="text" id="stName" value="${db.school.name}" class="w-full border border-sky-200 rounded-lg px-3 py-2"></div>
+        <div><label class="block font-medium mb-1">Місто</label><input type="text" id="stCity" value="${db.school.city}" class="w-full border border-sky-200 rounded-lg px-3 py-2"></div>
+        <button type="submit" class="sky-btn px-5 py-2 rounded-xl font-semibold">Зберегти</button>
+      </form>
+    </div>
+  `;
+}
+
+function renderStudentPages() {
+  const st = currentUser.user;
+  const cls = db.classes.find(c => c.id === st.classId);
+  const myLessons = db.lessons.filter(l => l.classId === st.classId && (l.kind || 'lesson') === 'lesson');
+
+  if (activePage === 'student_diary') {
+    return `
+      <div class="space-y-4">
+        <div class="card p-4 bg-gradient-to-r from-sky-500 to-blue-600 text-white">
+          <h2 class="text-lg font-bold">Щоденник учня: ${st.name} (${cls?.name || ''})</h2>
+        </div>
+        <div class="grid md:grid-cols-2 gap-4">
+          ${myLessons.map(l => {
+            const subj = db.subjects.find(s => s.id === l.subjectId)?.name || 'Предмет';
+            const val = getCellValue(l.id, st.id);
+            return `
+              <div class="card p-4 space-y-2">
+                <div class="flex justify-between font-bold"><span>${subj} (${l.date})</span>${val ? `<span class="px-2.5 py-0.5 rounded bg-sky-100 text-sky-800">${val}</span>` : ''}</div>
+                <div class="text-xs"><b>Тема:</b> ${l.topic || '—'}</div>
+                <div class="text-xs bg-amber-50 border border-amber-200 p-2 rounded"><b>ДЗ:</b> ${l.homework || 'Не задано'}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  if (activePage === 'student_grades') {
+    return `
+      <div class="card p-5 space-y-3">
+        <h2 class="text-lg font-bold text-sky-950">Мої оцінки</h2>
+        <div class="divide-y text-sm">
+          ${db.subjects.map(s => {
+            const marks = myLessons.filter(l => l.subjectId === s.id).map(l => getCellValue(l.id, st.id)).filter(Boolean);
+            return `<div class="py-2.5 flex justify-between"><span class="font-semibold">${s.name}</span><span class="font-bold text-sky-700">${marks.join(', ') || '—'}</span></div>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  const classTests = db.tests.filter(t => t.classId === st.classId);
+  return `
+    <div class="space-y-4">
+      <h2 class="text-lg font-bold text-sky-950">Онлайн-тести</h2>
+      ${classTests.map(t => `
+        <div class="card p-4 space-y-2">
+          <div class="font-bold">${t.title}</div>
+          ${t.questions.map((q, qi) => `
+            <div class="text-sm">
+              <div class="mb-1">${qi+1}. ${q.q}</div>
+              <div class="flex flex-wrap gap-2">
+                ${q.options.map((o, oi) => `<button onclick="alert(${oi===q.correct ? "'Правильно!'" : "'Неправильно'"})" class="px-3 py-1.5 rounded-lg border border-sky-200 hover:bg-sky-50 text-xs">${o}</button>`).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function render() {
+  const app = document.getElementById('app');
+  if (!currentUser) {
+    app.innerHTML = renderLogin();
+    return;
+  }
+  if (currentUser.role === 'student') {
+    app.innerHTML = renderLayout(renderStudentPages());
+    return;
+  }
+  let pageHtml = '';
+  if (activePage === 'home') pageHtml = renderHomePage();
+  else if (activePage === 'schedule') pageHtml = renderSchedulePage();
+  else if (activePage === 'journal_grades') pageHtml = renderJournalGradesPage();
+  else if (activePage === 'journal_topics') pageHtml = renderJournalTopicsPage();
+  else if (activePage === 'journal_extra') pageHtml = renderExtraLogsPage();
+  else if (activePage === 'homeroom') pageHtml = renderHomeroomPage();
+  else if (activePage === 'tests') pageHtml = renderTestsPage();
+  else if (activePage === 'settings') pageHtml = renderSettingsPage();
+  else pageHtml = renderHomePage();
+
+  app.innerHTML = renderLayout(pageHtml);
+}
+
+render();
+</script>
+</body>
+</html>
